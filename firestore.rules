@@ -1,0 +1,309 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'ravirajaravula@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    // Entity Blueprints (Pillar 2: Anti-Update-Gap)
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        (data.role == 'user' || data.role == 'admin') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStation(data) {
+      return data.keys().hasAll([
+          'id', 'googlePlaceId', 'name', 'area', 'address',
+          'lat', 'lng', 'rating', 'reviewCount', 'operatingHours',
+          'googleMapsUri', 'isApproved', 'chargers', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'googlePlaceId', 'name', 'area', 'address',
+          'lat', 'lng', 'rating', 'reviewCount', 'operatingHours',
+          'googleMapsUri', 'isApproved', 'chargers', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.googlePlaceId is string && data.googlePlaceId.size() >= 1 && data.googlePlaceId.size() <= 200 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.area is string && data.area.size() >= 1 && data.area.size() <= 100 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 300 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.reviewCount is number && data.reviewCount >= 0 &&
+        data.operatingHours is string && data.operatingHours.size() >= 1 && data.operatingHours.size() <= 120 &&
+        data.googleMapsUri is string && data.googleMapsUri.size() <= 500 &&
+        data.isApproved is bool &&
+        data.chargers is list && data.chargers.size() >= 1 && data.chargers.size() <= 10 &&
+        data.chargers[0] is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'userEmail',
+          'stationId', 'stationName', 'stationAddress',
+          'chargerId', 'chargerName', 'connectorType',
+          'powerKw', 'pricePerKwh', 'date', 'startTime',
+          'durationMinutes', 'totalAmount', 'status',
+          'qrPayload', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userName', 'userEmail',
+          'stationId', 'stationName', 'stationAddress',
+          'chargerId', 'chargerName', 'connectorType',
+          'powerKw', 'pricePerKwh', 'date', 'startTime',
+          'durationMinutes', 'totalAmount', 'status',
+          'qrPayload', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        isValidId(data.stationId) &&
+        data.stationName is string && data.stationName.size() >= 1 && data.stationName.size() <= 160 &&
+        data.stationAddress is string && data.stationAddress.size() >= 1 && data.stationAddress.size() <= 300 &&
+        data.chargerId is string && data.chargerId.size() >= 1 && data.chargerId.size() <= 128 &&
+        data.chargerName is string && data.chargerName.size() >= 1 && data.chargerName.size() <= 100 &&
+        (
+          data.connectorType == 'CCS2' ||
+          data.connectorType == 'Type 2' ||
+          data.connectorType == 'CHAdeMO' ||
+          data.connectorType == 'GB/T' ||
+          data.connectorType == 'Bharat DC001' ||
+          data.connectorType == 'Bharat AC001'
+        ) &&
+        data.powerKw is number && data.powerKw > 0 && data.powerKw <= 500 &&
+        data.pricePerKwh is number && data.pricePerKwh >= 0 && data.pricePerKwh <= 200 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^[0-9]{2}:[0-9]{2}$') &&
+        (data.durationMinutes == 30 || data.durationMinutes == 60 || data.durationMinutes == 90 || data.durationMinutes == 120) &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000 &&
+        (data.status == 'confirmed' || data.status == 'cancelled' || data.status == 'completed') &&
+        data.qrPayload is string && data.qrPayload.size() >= 1 && data.qrPayload.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOccupiedSlot(data) {
+      return data.keys().hasAll([
+          'id', 'bookingId', 'userId', 'stationId', 'chargerId',
+          'date', 'startTime', 'durationMinutes', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'bookingId', 'userId', 'stationId', 'chargerId',
+          'date', 'startTime', 'durationMinutes', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.bookingId) &&
+        isValidId(data.userId) &&
+        isValidId(data.stationId) &&
+        data.chargerId is string && data.chargerId.size() >= 1 && data.chargerId.size() <= 128 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^[0-9]{2}:[0-9]{2}$') &&
+        (data.durationMinutes == 30 || data.durationMinutes == 60 || data.durationMinutes == 90 || data.durationMinutes == 120) &&
+        (data.status == 'confirmed' || data.status == 'cancelled') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 1. /users/{userId} (PII Isolated to Owner or Admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUser(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().role == 'user' ||
+          (incoming().role == 'admin' && isBootstrappedAdmin())
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Owner updates displayName or photoURL (cannot escalate role)
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          ) ||
+          // Action 2: Admin updates role or profile
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'role', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. /stations/{stationId} (Publicly discoverable if approved; Admin-managed)
+    match /stations/{stationId} {
+      allow get: if isValidId(stationId) && (resource.data.isApproved == true || isAdmin());
+      allow list: if resource.data.isApproved == true || isBootstrappedAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(stationId) &&
+        isValidStation(incoming()) &&
+        incoming().id == stationId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isSignedIn() &&
+        isValidId(stationId) &&
+        isValidStation(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'area', 'address', 'lat', 'lng', 'rating', 'reviewCount',
+          'operatingHours', 'googleMapsUri', 'isApproved', 'chargers', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(stationId) && isAdmin();
+    }
+
+    // 3. /bookings/{bookingId} (PII Isolated to Booking Owner or Admin; Atomic with /occupied_slots/{bookingId})
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() && isValidId(bookingId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isSignedIn() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().id == bookingId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'confirmed' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/stations/$(incoming().stationId)) &&
+        existsAfter(/databases/$(database)/documents/occupied_slots/$(bookingId));
+
+      allow update: if isSignedIn() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().stationId == existing().stationId &&
+        incoming().chargerId == existing().chargerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Owner cancels a confirmed booking atomically with occupied_slots
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'confirmed' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/occupied_slots/$(bookingId)).data.status == 'cancelled'
+          ) ||
+          // Action 2: Admin updates status
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(bookingId) && isAdmin();
+    }
+
+    // 4. /occupied_slots/{slotId} (Non-PII Slot Lock Collection for Real-Time Availability Checks)
+    match /occupied_slots/{slotId} {
+      allow get: if isValidId(slotId) && (resource.data.status == 'confirmed' || resource.data.status == 'cancelled');
+      allow list: if resource.data.status == 'confirmed' || resource.data.status == 'cancelled';
+
+      allow create: if isSignedIn() &&
+        isValidId(slotId) &&
+        isValidOccupiedSlot(incoming()) &&
+        incoming().id == slotId &&
+        incoming().bookingId == slotId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'confirmed' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/stations/$(incoming().stationId)) &&
+        existsAfter(/databases/$(database)/documents/bookings/$(slotId));
+
+      allow update: if isSignedIn() &&
+        isValidId(slotId) &&
+        isValidOccupiedSlot(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().bookingId == existing().bookingId &&
+        incoming().userId == existing().userId &&
+        incoming().stationId == existing().stationId &&
+        incoming().chargerId == existing().chargerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Owner cancels active slot hold/booking
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'confirmed' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 2: Admin updates slot status
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(slotId) && isAdmin();
+    }
+  }
+}

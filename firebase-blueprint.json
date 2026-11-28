@@ -1,0 +1,296 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated user account with strict role-based access control (user or admin).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full display name",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "User profile photo URL",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"],
+          "description": "Access control role"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of user registration"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt"]
+    },
+    "Station": {
+      "title": "Station",
+      "description": "EV Charging Station imported from Google Maps Places API or managed by Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "googlePlaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "operatingHours": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "googleMapsUri": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "isApproved": {
+          "type": "boolean"
+        },
+        "chargers": {
+          "type": "array",
+          "description": "Bounded list of up to 10 charger bays at this station"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "googlePlaceId",
+        "name",
+        "area",
+        "address",
+        "lat",
+        "lng",
+        "rating",
+        "reviewCount",
+        "operatingHours",
+        "isApproved",
+        "chargers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "EV Charging Slot Reservation with QR check-in pass.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "userEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "stationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stationName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "stationAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "chargerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "chargerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "connectorType": {
+          "type": "string",
+          "enum": ["CCS2", "Type 2", "CHAdeMO", "GB/T", "Bharat DC001", "Bharat AC001"]
+        },
+        "powerKw": {
+          "type": "number"
+        },
+        "pricePerKwh": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "durationMinutes": {
+          "type": "number",
+          "enum": [30, 60, 90, 120]
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "cancelled", "completed"]
+        },
+        "qrPayload": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userName",
+        "userEmail",
+        "stationId",
+        "stationName",
+        "stationAddress",
+        "chargerId",
+        "chargerName",
+        "connectorType",
+        "powerKw",
+        "pricePerKwh",
+        "date",
+        "startTime",
+        "durationMinutes",
+        "totalAmount",
+        "status",
+        "qrPayload",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles containing PII (email) and RBAC role ('user' or 'admin'). Restricted to owner or admin."
+    },
+    "/stations/{stationId}": {
+      "schema": { "$ref": "#/entities/Station" },
+      "description": "Approved and imported EV charging stations. Readable for discovery; writeable only by admins."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "EV charging slot reservations containing user PII. Read/list restricted to booking owner or admin."
+    },
+    "/occupied_slots/{slotId}": {
+      "schema": {
+        "title": "OccupiedSlot",
+        "description": "Publicly readable non-PII slot lock document so drivers can check bay availability without reading other users' booking PII.",
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+          "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+          "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+          "stationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+          "chargerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+          "startTime": { "type": "string", "minLength": 5, "maxLength": 5 },
+          "durationMinutes": { "type": "number", "enum": [30, 60, 90, 120] },
+          "status": { "type": "string", "enum": ["confirmed", "cancelled"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["id", "bookingId", "userId", "stationId", "chargerId", "date", "startTime", "durationMinutes", "status", "createdAt", "updatedAt"]
+      },
+      "description": "Non-PII slot occupancy records for double-booking prevention."
+    }
+  }
+}

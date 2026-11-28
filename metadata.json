@@ -1,0 +1,6 @@
+{
+  "name": "ChargeSpot",
+  "description": "EV Charging Station Discovery and Slot Booking platform across Hyderabad with real-time slot holds, battery cost estimation, and station owner analytics.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
