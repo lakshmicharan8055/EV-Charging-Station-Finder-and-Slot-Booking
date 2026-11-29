@@ -5,6 +5,7 @@ import {
   List,
   LocateFixed,
   Map as MapIcon,
+  Navigation,
   Search,
   Sparkles,
   Zap,
@@ -19,17 +20,29 @@ import {
 } from '../types';
 import { filterAndSortStations } from '../utils/calculations';
 
+export type LocationPermissionStatus =
+  | 'detecting'
+  | 'granted'
+  | 'prompt'
+  | 'denied'
+  | 'unsupported';
+
 interface DiscoverPageProps {
   stations: Station[];
   filters: StationFilterState;
   onChangeFilters: React.Dispatch<React.SetStateAction<StationFilterState>>;
   userLocation: { lat: number; lng: number; label: string };
+  locationPermission: LocationPermissionStatus;
   onUseMyLocation: () => void;
   locating: boolean;
   isFetchingLivePlaces: boolean;
-  onFetchLiveGooglePlaces: (areaQuery: string) => Promise<void>;
+  onFetchLiveGooglePlaces: (
+    areaQuery: string,
+    coordsOverride?: { lat: number; lng: number }
+  ) => Promise<void>;
   currentUser: UserProfile | null;
   onBookStation: (station: Station) => void;
+  hasGoogleMapsApiKey: boolean;
 }
 
 const ALL_CONNECTORS: ConnectorType[] = [
@@ -48,11 +61,13 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
   filters,
   onChangeFilters,
   userLocation,
+  locationPermission,
   onUseMyLocation,
   locating,
   isFetchingLivePlaces,
   onFetchLiveGooglePlaces,
   onBookStation,
+  hasGoogleMapsApiKey,
 }) => {
   const [viewMode, setViewMode] = useState<'split' | 'list' | 'map'>('split');
   const [selectedMapStationId, setSelectedMapStationId] = useState<string | null>(
@@ -88,15 +103,47 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-8 py-6 pb-20 md:pb-10 space-y-5">
+      {/* Auto-Detect Location Permission Bar (shown when permission is prompt or denied) */}
+      {(locationPermission === 'prompt' || locationPermission === 'denied') && (
+        <div className="bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 text-emerald-950 dark:text-emerald-200">
+            <Navigation className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              {locationPermission === 'denied'
+                ? 'Location permission is blocked in your browser settings. Enable location access or click Detect Device Location to find EV chargers closest to you.'
+                : 'Allow device location permission to automatically center the map and load EV charging stations around your current GPS coordinates.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onUseMyLocation}
+            disabled={locating}
+            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <LocateFixed className={`w-3.5 h-3.5 ${locating ? 'animate-spin' : ''}`} />
+            <span>{locating ? 'Detecting GPS...' : 'Allow & Auto-Detect Location'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Top Search & Live Google Maps Places Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-              EV Charging Station Discovery
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Showing {filteredStations.length} stations near {userLocation.label}
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                EV Charging Station Discovery
+              </h1>
+              {locationPermission === 'granted' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-md bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  GPS Auto-Detected
+                </span>
+              )}
+            </div>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              Showing {filteredStations.length} stations near {userLocation.label} (
+              {userLocation.lat.toFixed(3)}, {userLocation.lng.toFixed(3)})
             </p>
           </div>
 
@@ -107,8 +154,16 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               disabled={locating}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors cursor-pointer"
             >
-              <LocateFixed className={`w-3.5 h-3.5 text-emerald-600 ${locating ? 'animate-spin' : ''}`} />
-              <span>{locating ? 'Locating...' : 'Use My Location'}</span>
+              <LocateFixed
+                className={`w-3.5 h-3.5 text-emerald-600 ${locating ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {locating
+                  ? 'Detecting Device GPS...'
+                  : locationPermission === 'granted'
+                  ? 'Refresh My GPS'
+                  : 'Detect My Location'}
+              </span>
             </button>
 
             {/* View Toggle */}
@@ -288,11 +343,11 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
                 <p className="text-base font-bold text-slate-900 dark:text-white">
                   {isFetchingLivePlaces
-                    ? 'Fetching real EV charging stations from Google Maps...'
+                    ? 'Fetching real EV charging stations near you...'
                     : 'No EV stations match your current filters.'}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Use the "Fetch Live Places" search above to load real EV charging stations for any neighborhood or city.
+                  Use the "Fetch Live Places" search above or click "Detect My Location" to load real EV charging stations around you.
                 </p>
               </div>
             ) : (
@@ -409,6 +464,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
                 const target = stations.find((s) => s.id === stId);
                 if (target) onBookStation(target);
               }}
+              hasApiKey={hasGoogleMapsApiKey}
             />
           </div>
         )}

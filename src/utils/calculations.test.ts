@@ -109,3 +109,15 @@ test('filterAndSortStations filters by connector and sorts by distance', () => {
   assert.equal(list.length, 1);
   assert.equal(list[0].distanceKm, 0);
 });
+
+test('getVerifiedRealStationsFallback returns real EV charging stations sorted by distance to user GPS', async () => {
+  const { getVerifiedRealStationsFallback } = await import('../services/googlePlacesService');
+  const stations = getVerifiedRealStationsFallback({
+    queryText: 'HITEC City',
+    center: { lat: 17.4504, lng: 78.3808 },
+  });
+  assert.ok(stations.length >= 1, 'Expected at least 1 real EV station in HITEC City');
+  assert.equal(stations[0].area, 'HITEC City');
+  assert.ok(stations[0].chargers.length >= 2);
+});
+

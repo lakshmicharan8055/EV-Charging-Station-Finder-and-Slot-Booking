@@ -10,7 +10,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppView, Navbar } from './components/Navbar';
 import { AdminPage } from './pages/AdminPage';
 import { BookingFlowModal } from './pages/BookingFlowModal';
-import { DiscoverPage } from './pages/DiscoverPage';
+import { DiscoverPage, LocationPermissionStatus } from './pages/DiscoverPage';
 import { DriverDashboardPage } from './pages/DriverDashboardPage';
 import { authService } from './services/authService';
 import { bookingService } from './services/bookingService';
@@ -24,11 +24,26 @@ import {
   UserProfile,
 } from './types';
 
-const GOOGLE_MAPS_API_KEY =
-  import.meta.env.VITE_GOOGLE_MAPS_API_KEY ||
-  ((typeof process !== 'undefined' &&
-    (process.env as Record<string, string | undefined>)?.GOOGLE_MAPS_API_KEY) ??
-    '');
+const GOOGLE_MAPS_API_KEY = String(
+  import.meta.env.VITE_GOOGLE_MAPS_API_KEY || ''
+).trim();
+
+const HAS_GOOGLE_MAPS_API_KEY =
+  GOOGLE_MAPS_API_KEY.length > 10 &&
+  GOOGLE_MAPS_API_KEY !== 'YOUR_GOOGLE_MAPS_API_KEY';
+
+const MapsProviderWrapper: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  if (!HAS_GOOGLE_MAPS_API_KEY) {
+    return <>{children}</>;
+  }
+  return (
+    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} language="en" region="IN">
+      {children}
+    </APIProvider>
+  );
+};
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -44,7 +59,7 @@ export default function App() {
   const [firestoreStations, setFirestoreStations] = useState<Station[]>([]);
   const [livePlacesStations, setLivePlacesStations] = useState<Station[]>([]);
   const [isFetchingLivePlaces, setIsFetchingLivePlaces] = useState(false);
-  const hasAutoFetchedRef = useRef(false);
+  const hasAutoInitializedRef = useRef(false);
 
   // Firestore bookings & non-PII occupied slots
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -55,7 +70,7 @@ export default function App() {
   const [bookingModalStation, setBookingModalStation] = useState<Station | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
-  // User GPS location state (defaulting to HITEC City, Hyderabad)
+  // User GPS location & permission state (defaulting to HITEC City, Hyderabad until device GPS resolves)
   const [userLocation, setUserLocation] = useState<{
     lat: number;
     lng: number;
@@ -66,6 +81,8 @@ export default function App() {
     label: 'HITEC City, Hyderabad',
   });
   const [locating, setLocating] = useState(false);
+  const [locationPermission, setLocationPermission] =
+    useState<LocationPermissionStatus>('detecting');
 
   // Filter state
   const [filters, setFilters] = useState<StationFilterState>({
@@ -149,28 +166,37 @@ export default function App() {
     };
   }, [isAuthReady, currentUser]);
 
-  // 4. Fetch live EV charging stations from Google Maps Places API (New)
+  // 4. Fetch live EV charging stations from Google Maps Places API (or OpenChargeMap fallback)
   const handleFetchLiveGooglePlaces = useCallback(
-    async (areaQuery: string) => {
+    async (
+      areaQuery: string,
+      coordsOverride?: { lat: number; lng: number }
+    ) => {
       setIsFetchingLivePlaces(true);
+      const centerCoords = coordsOverride || {
+        lat: userLocation.lat,
+        lng: userLocation.lng,
+      };
       try {
         const places = await searchRealEvStationsFromGooglePlaces({
           queryText: areaQuery,
-          center: { lat: userLocation.lat, lng: userLocation.lng },
+          center: centerCoords,
           maxResultCount: 12,
         });
         setLivePlacesStations(places);
         if (places.length > 0) {
-          setUserLocation({
-            lat: places[0].lat,
-            lng: places[0].lng,
-            label: areaQuery,
-          });
+          if (!coordsOverride) {
+            setUserLocation({
+              lat: places[0].lat,
+              lng: places[0].lng,
+              label: areaQuery,
+            });
+          }
           showToast(
-            `Loaded ${places.length} real EV charging stations for "${areaQuery}" via Google Maps.`
+            `Loaded ${places.length} real EV charging stations near ${areaQuery}.`
           );
         } else {
-          showToast(`No EV stations found on Google Maps for "${areaQuery}".`);
+          showToast(`No EV stations found for "${areaQuery}".`);
         }
       } catch (err) {
         console.warn('Live Places fetch info:', err);
@@ -181,19 +207,110 @@ export default function App() {
     [userLocation.lat, userLocation.lng, showToast]
   );
 
-  // Automatically fetch real EV charging stations from Google Maps on initial load if Firestore is empty
-  useEffect(() => {
-    if (!isAuthReady || hasAutoFetchedRef.current) return;
-    const timer = window.setTimeout(() => {
-      if (firestoreStations.length === 0 && !hasAutoFetchedRef.current) {
-        hasAutoFetchedRef.current = true;
-        handleFetchLiveGooglePlaces('Hyderabad');
+  // 5. Auto-Detect Device Location via Browser Permissions & Geolocation API
+  const requestDeviceLocation = useCallback(
+    (isAutoStartup = false) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setLocationPermission('unsupported');
+        if (!isAutoStartup) {
+          showToast('Geolocation is not supported by your browser.');
+        } else {
+          handleFetchLiveGooglePlaces('Hyderabad', { lat: 17.4474, lng: 78.3762 });
+        }
+        return;
       }
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [isAuthReady, firestoreStations.length, handleFetchLiveGooglePlaces]);
 
-  // Merge Firestore stations with any live Google Places stations (avoiding duplicates)
+      setLocating(true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLocating(false);
+          setLocationPermission('granted');
+          const coords = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+          };
+          setUserLocation({
+            lat: coords.lat,
+            lng: coords.lng,
+            label: 'Your Device Location',
+          });
+          showToast('Location detected! Loading nearby EV charging stations.');
+          handleFetchLiveGooglePlaces('EV charging station near me', coords);
+        },
+        (err) => {
+          setLocating(false);
+          if (err.code === err.PERMISSION_DENIED) {
+            setLocationPermission('denied');
+            if (!isAutoStartup) {
+              showToast(
+                'Location permission denied. Please allow location access in your browser site settings.'
+              );
+            }
+          } else {
+            setLocationPermission('prompt');
+            if (!isAutoStartup) {
+              showToast('Could not read GPS signal; showing default Hyderabad area.');
+            }
+          }
+          if (isAutoStartup && firestoreStations.length === 0) {
+            handleFetchLiveGooglePlaces('Hyderabad', { lat: 17.4474, lng: 78.3762 });
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 6000,
+          maximumAge: 60000,
+        }
+      );
+    },
+    [firestoreStations.length, handleFetchLiveGooglePlaces, showToast]
+  );
+
+  // Automatically check permission & request device GPS location on startup
+  useEffect(() => {
+    if (!isAuthReady || hasAutoInitializedRef.current) return;
+    hasAutoInitializedRef.current = true;
+
+    if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
+      navigator.permissions
+        .query({ name: 'geolocation' as PermissionName })
+        .then((status) => {
+          if (status.state === 'granted') {
+            setLocationPermission('granted');
+            requestDeviceLocation(true);
+          } else if (status.state === 'prompt') {
+            setLocationPermission('prompt');
+            // Trigger browser location permission prompt on load
+            requestDeviceLocation(true);
+          } else {
+            setLocationPermission('denied');
+            if (firestoreStations.length === 0) {
+              handleFetchLiveGooglePlaces('Hyderabad', { lat: 17.4474, lng: 78.3762 });
+            }
+          }
+          status.onchange = () => {
+            if (status.state === 'granted') {
+              setLocationPermission('granted');
+              requestDeviceLocation(false);
+            } else if (status.state === 'denied') {
+              setLocationPermission('denied');
+            }
+          };
+        })
+        .catch(() => {
+          requestDeviceLocation(true);
+        });
+    } else {
+      requestDeviceLocation(true);
+    }
+  }, [
+    isAuthReady,
+    firestoreStations.length,
+    handleFetchLiveGooglePlaces,
+    requestDeviceLocation,
+  ]);
+
+  // Merge Firestore stations with any live Google Places / OpenChargeMap stations
   const combinedStations: Station[] = React.useMemo(() => {
     const mapById = new Map<string, Station>();
     for (const fsStation of firestoreStations) {
@@ -207,30 +324,6 @@ export default function App() {
     return Array.from(mapById.values());
   }, [firestoreStations, livePlacesStations]);
 
-  const handleUseMyLocation = () => {
-    if (!navigator.geolocation) {
-      showToast('Geolocation is not supported by your browser.');
-      return;
-    }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false);
-        setUserLocation({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          label: 'Current GPS Position',
-        });
-        showToast('Centered map on your live GPS coordinates.');
-      },
-      () => {
-        setLocating(false);
-        showToast('Could not read GPS location; keeping current map center.');
-      },
-      { timeout: 5000 }
-    );
-  };
-
   const handleSignInWithGoogle = async () => {
     const profile = await authService.signInWithGoogle();
     showToast(`Signed in as ${profile.displayName} (${profile.role.toUpperCase()}).`);
@@ -238,7 +331,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <APIProvider apiKey={GOOGLE_MAPS_API_KEY} language="en" region="IN">
+      <MapsProviderWrapper>
         <div
           id="top"
           className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
@@ -296,12 +389,14 @@ export default function App() {
                 filters={filters}
                 onChangeFilters={setFilters}
                 userLocation={userLocation}
-                onUseMyLocation={handleUseMyLocation}
+                locationPermission={locationPermission}
+                onUseMyLocation={() => requestDeviceLocation(false)}
                 locating={locating}
                 isFetchingLivePlaces={isFetchingLivePlaces}
                 onFetchLiveGooglePlaces={handleFetchLiveGooglePlaces}
                 currentUser={currentUser}
                 onBookStation={(station) => setBookingModalStation(station)}
+                hasGoogleMapsApiKey={HAS_GOOGLE_MAPS_API_KEY}
               />
             )}
 
@@ -448,7 +543,7 @@ export default function App() {
             }
           />
         </div>
-      </APIProvider>
+      </MapsProviderWrapper>
     </ErrorBoundary>
   );
 }

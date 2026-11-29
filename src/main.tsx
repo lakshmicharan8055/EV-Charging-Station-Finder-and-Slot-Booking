@@ -2,9 +2,9 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-// Tier 1 Google Maps Platform Demo Key Quota Defense
+// Tier 1 Google Maps Platform Demo Key Quota & Auth Defense
 (window as any).gm_authFailure = () => {
-  window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  window.dispatchEvent(new CustomEvent('gmp-map-auth-error'));
 };
 const origError = console.error;
 console.error = (...args: unknown[]) => {
@@ -12,6 +12,15 @@ console.error = (...args: unknown[]) => {
   const msg = args.map((a) => String(a)).join(' ');
   if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
     window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  }
+  if (
+    msg.includes('InvalidKeyMapError') ||
+    msg.includes('MissingKeyMapError') ||
+    msg.includes('ApiTargetBlockedMapError') ||
+    msg.includes('RefererNotAllowedMapError') ||
+    msg.includes('ApiNotActivatedMapError')
+  ) {
+    window.dispatchEvent(new CustomEvent('gmp-map-auth-error', { detail: msg }));
   }
 };
 

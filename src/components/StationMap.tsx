@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Component, ErrorInfo, ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   AdvancedMarker,
+  APILoadingStatus,
   InfoWindow,
   Map as GoogleMap,
   useAdvancedMarkerRef,
+  useApiLoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { ExternalLink, Navigation, Zap } from 'lucide-react';
+import { ExternalLink, MapPin, Navigation, Zap } from 'lucide-react';
 import { Station } from '../types';
 
 export interface EnrichedStation extends Station {
@@ -22,6 +24,35 @@ interface StationMapProps {
   selectedStationId: string | null;
   onSelectStation: (stationId: string) => void;
   onOpenBooking: (stationId: string) => void;
+  hasApiKey: boolean;
+}
+
+interface MapErrorBoundaryProps {
+  fallback: ReactNode;
+  children: ReactNode;
+}
+
+interface MapErrorBoundaryState {
+  hasMapCrash: boolean;
+}
+
+class LocalMapErrorBoundary extends Component<MapErrorBoundaryProps, MapErrorBoundaryState> {
+  public state: MapErrorBoundaryState = { hasMapCrash: false };
+
+  public static getDerivedStateFromError(): MapErrorBoundaryState {
+    return { hasMapCrash: true };
+  }
+
+  public componentDidCatch(error: Error, info: ErrorInfo) {
+    console.warn('Google Maps canvas degraded to interactive grid view:', error.message, info);
+  }
+
+  public render() {
+    if (this.state.hasMapCrash) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
 }
 
 interface StationMarkerItemProps {
@@ -46,11 +77,15 @@ const StationMarkerItem: React.FC<StationMarkerItemProps> = ({
   const [markerRef, marker] = useAdvancedMarkerRef();
   const hasAvailable = station.availableCount > 0;
 
+  if (!Number.isFinite(station.lat) || !Number.isFinite(station.lng)) {
+    return null;
+  }
+
   return (
     <>
       <AdvancedMarker
         ref={markerRef}
-        position={{ lat: station.lat, lng: station.lng }}
+        position={{ lat: Number(station.lat), lng: Number(station.lng) }}
         title={`${station.name} · ${station.maxKw}kW · ₹${station.lowestPrice}/kWh`}
         onClick={() => onMarkerClick(station.id)}
       >
@@ -111,69 +146,222 @@ const StationMarkerItem: React.FC<StationMarkerItemProps> = ({
   );
 };
 
-interface MapCameraSyncProps {
+interface MapInnerContentProps {
   stations: EnrichedStation[];
-  selectedStationId: string | null;
   userLocation: { lat: number; lng: number };
+  selectedStationId: string | null;
+  activeInfoStationId: string | null;
+  onMarkerClick: (stationId: string) => void;
+  onCloseInfo: () => void;
+  onSelectStation: (stationId: string) => void;
+  onOpenBooking: (stationId: string) => void;
 }
 
-const MapCameraSync: React.FC<MapCameraSyncProps> = ({
+/**
+ * Only renders <AdvancedMarker> elements after `useMap()` is ready and `useApiLoadingStatus()`
+ * confirms the Google Maps JS SDK loaded without `AUTH_FAILURE` / `InvalidKeyMapError`.
+ * This completely prevents the `Cannot read properties of undefined (reading 'get')` crash on Vercel.
+ */
+const MapInnerContent: React.FC<MapInnerContentProps> = ({
   stations,
-  selectedStationId,
   userLocation,
+  selectedStationId,
+  activeInfoStationId,
+  onMarkerClick,
+  onCloseInfo,
+  onSelectStation,
+  onOpenBooking,
 }) => {
   const map = useMap();
+  const apiStatus = useApiLoadingStatus();
 
   useEffect(() => {
     if (!map || !selectedStationId) return;
     const target = stations.find((s) => s.id === selectedStationId);
-    if (target) {
+    if (target && Number.isFinite(target.lat) && Number.isFinite(target.lng)) {
       map.panTo({ lat: target.lat, lng: target.lng });
     }
   }, [map, selectedStationId, stations]);
 
   useEffect(() => {
-    if (!map) return;
+    if (!map || !Number.isFinite(userLocation.lat) || !Number.isFinite(userLocation.lng)) return;
     map.panTo({ lat: userLocation.lat, lng: userLocation.lng });
   }, [map, userLocation.lat, userLocation.lng]);
 
-  return null;
+  // Do NOT mount AdvancedMarker until the Google Map instance is initialized and loaded
+  if (!map || apiStatus !== APILoadingStatus.LOADED) {
+    return null;
+  }
+
+  return (
+    <>
+      {Number.isFinite(userLocation.lat) && Number.isFinite(userLocation.lng) && (
+        <AdvancedMarker
+          position={{ lat: Number(userLocation.lat), lng: Number(userLocation.lng) }}
+          title="Your Device Location"
+        >
+          <div className="w-5 h-5 rounded-full bg-sky-600 border-2 border-white shadow-md flex items-center justify-center">
+            <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
+          </div>
+        </AdvancedMarker>
+      )}
+
+      {stations.map((st) => (
+        <StationMarkerItem
+          key={st.id}
+          station={st}
+          isSelected={st.id === selectedStationId}
+          isActiveInfo={st.id === activeInfoStationId}
+          onMarkerClick={onMarkerClick}
+          onCloseInfo={onCloseInfo}
+          onSelectStation={onSelectStation}
+          onOpenBooking={onOpenBooking}
+        />
+      ))}
+    </>
+  );
 };
 
-export const StationMap: React.FC<StationMapProps> = ({
+const InteractiveRadarFallback: React.FC<{
+  stations: EnrichedStation[];
+  userLocation: { lat: number; lng: number };
+  selectedStationId: string | null;
+  onSelectStation: (stationId: string) => void;
+  onOpenBooking: (stationId: string) => void;
+}> = ({ stations, userLocation, selectedStationId, onSelectStation, onOpenBooking }) => {
+  const activeStation =
+    stations.find((s) => s.id === selectedStationId) || stations[0] || null;
+
+  return (
+    <div className="w-full h-full bg-slate-900 text-white p-5 flex flex-col justify-between relative overflow-hidden">
+      {/* Subtle coordinate grid backdrop */}
+      <div
+        className="absolute inset-0 opacity-15 pointer-events-none"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 2px 2px, #10b981 1px, transparent 0)',
+          backgroundSize: '28px 28px',
+        }}
+      />
+
+      <div className="relative z-10 flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <div>
+          <div className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5" />
+            <span>Interactive EV Station Grid</span>
+          </div>
+          <p className="text-[11px] text-slate-400 font-mono">
+            GPS Center: {userLocation.lat.toFixed(4)}, {userLocation.lng.toFixed(4)}
+          </p>
+        </div>
+        <span className="px-2.5 py-1 rounded-md bg-slate-800 text-[11px] font-semibold text-slate-300 border border-slate-700">
+          Add VITE_GOOGLE_MAPS_API_KEY in Vercel for map tiles
+        </span>
+      </div>
+
+      {/* Interactive Pin Grid */}
+      <div className="relative z-10 my-3 flex-1 overflow-y-auto pr-1">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {stations.map((st) => {
+            const isSelected = activeStation?.id === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => onSelectStation(st.id)}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-emerald-950/80 border-emerald-500 ring-1 ring-emerald-400'
+                    : 'bg-slate-800/80 border-slate-700/80 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 text-[11px] font-mono text-emerald-400 font-bold">
+                  <span>⚡ {st.maxKw}kW</span>
+                  <span>{st.distanceKm} km</span>
+                </div>
+                <div className="text-xs font-bold text-white truncate mt-1">
+                  {st.name}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">
+                  {st.area} · ₹{st.lowestPrice}/kWh
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Selected Station Quick Action Card */}
+      {activeStation && (
+        <div className="relative z-10 p-3.5 rounded-xl bg-slate-800/95 border border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-emerald-400">
+              {activeStation.area} · {activeStation.distanceKm} km away · ★ {activeStation.rating}
+            </div>
+            <div className="text-sm font-bold text-white truncate">
+              {activeStation.name}
+            </div>
+            <div className="text-xs text-slate-400 truncate">
+              {activeStation.address}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeStation.googleMapsUri && (
+              <a
+                href={activeStation.googleMapsUri}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold"
+              >
+                <span>Open Maps</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenBooking(activeStation.id)}
+              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              Book Slot
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const GoogleMapAuthenticatedCanvas: React.FC<{
+  stations: EnrichedStation[];
+  userLocation: { lat: number; lng: number };
+  selectedStationId: string | null;
+  activeInfoStationId: string | null;
+  onMarkerClick: (stationId: string) => void;
+  onCloseInfo: () => void;
+  onSelectStation: (stationId: string) => void;
+  onOpenBooking: (stationId: string) => void;
+  fallbackView: ReactNode;
+}> = ({
   stations,
   userLocation,
   selectedStationId,
+  activeInfoStationId,
+  onMarkerClick,
+  onCloseInfo,
   onSelectStation,
   onOpenBooking,
+  fallbackView,
 }) => {
-  const [activeInfoStationId, setActiveInfoStationId] = useState<string | null>(
-    selectedStationId || (stations[0]?.id ?? null)
-  );
-
-  useEffect(() => {
-    if (selectedStationId) {
-      setActiveInfoStationId(selectedStationId);
-    }
-  }, [selectedStationId]);
-
-  const handleMarkerClick = useCallback(
-    (stationId: string) => {
-      setActiveInfoStationId(stationId);
-      onSelectStation(stationId);
-    },
-    [onSelectStation]
-  );
-
-  const handleCloseInfo = useCallback(() => {
-    setActiveInfoStationId(null);
-  }, []);
+  const apiStatus = useApiLoadingStatus();
+  if (
+    apiStatus === APILoadingStatus.AUTH_FAILURE ||
+    apiStatus === APILoadingStatus.FAILED
+  ) {
+    return <>{fallbackView}</>;
+  }
 
   return (
-    <div
-      data-testid="hyderabad-station-map"
-      className="relative w-full h-[460px] lg:h-[620px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900"
-    >
+    <>
       <GoogleMap
         mapId="DEMO_MAP_ID"
         defaultCenter={{ lat: userLocation.lat, lng: userLocation.lng }}
@@ -183,35 +371,16 @@ export const StationMap: React.FC<StationMapProps> = ({
         internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
         className="w-full h-full"
       >
-        <MapCameraSync
+        <MapInnerContent
           stations={stations}
-          selectedStationId={selectedStationId}
           userLocation={userLocation}
+          selectedStationId={selectedStationId}
+          activeInfoStationId={activeInfoStationId}
+          onMarkerClick={onMarkerClick}
+          onCloseInfo={onCloseInfo}
+          onSelectStation={onSelectStation}
+          onOpenBooking={onOpenBooking}
         />
-
-        {/* Current Driver GPS Marker */}
-        <AdvancedMarker
-          position={{ lat: userLocation.lat, lng: userLocation.lng }}
-          title="Your Location"
-        >
-          <div className="w-5 h-5 rounded-full bg-sky-600 border-2 border-white shadow-md flex items-center justify-center">
-            <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
-          </div>
-        </AdvancedMarker>
-
-        {/* EV Station Advanced Markers */}
-        {stations.map((st) => (
-          <StationMarkerItem
-            key={st.id}
-            station={st}
-            isSelected={st.id === selectedStationId}
-            isActiveInfo={st.id === activeInfoStationId}
-            onMarkerClick={handleMarkerClick}
-            onCloseInfo={handleCloseInfo}
-            onSelectStation={onSelectStation}
-            onOpenBooking={onOpenBooking}
-          />
-        ))}
       </GoogleMap>
 
       {/* Bottom Live Grid Status Overlay */}
@@ -231,6 +400,81 @@ export const StationMap: React.FC<StationMapProps> = ({
           Click any kW pin to book
         </span>
       </div>
+    </>
+  );
+};
+
+export const StationMap: React.FC<StationMapProps> = ({
+  stations,
+  userLocation,
+  selectedStationId,
+  onSelectStation,
+  onOpenBooking,
+  hasApiKey,
+}) => {
+  const [activeInfoStationId, setActiveInfoStationId] = useState<string | null>(
+    selectedStationId || (stations[0]?.id ?? null)
+  );
+  const [mapAuthError, setMapAuthError] = useState(false);
+
+  useEffect(() => {
+    if (selectedStationId) {
+      setActiveInfoStationId(selectedStationId);
+    }
+  }, [selectedStationId]);
+
+  useEffect(() => {
+    const onAuthErr = () => setMapAuthError(true);
+    window.addEventListener('gmp-map-auth-error', onAuthErr);
+    return () => window.removeEventListener('gmp-map-auth-error', onAuthErr);
+  }, []);
+
+  const handleMarkerClick = useCallback(
+    (stationId: string) => {
+      setActiveInfoStationId(stationId);
+      onSelectStation(stationId);
+    },
+    [onSelectStation]
+  );
+
+  const handleCloseInfo = useCallback(() => {
+    setActiveInfoStationId(null);
+  }, []);
+
+  const shouldUseFallback = !hasApiKey || mapAuthError;
+
+  const fallbackView = (
+    <InteractiveRadarFallback
+      stations={stations}
+      userLocation={userLocation}
+      selectedStationId={selectedStationId}
+      onSelectStation={onSelectStation}
+      onOpenBooking={onOpenBooking}
+    />
+  );
+
+  return (
+    <div
+      data-testid="hyderabad-station-map"
+      className="relative w-full h-[460px] lg:h-[620px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900"
+    >
+      {shouldUseFallback ? (
+        fallbackView
+      ) : (
+        <LocalMapErrorBoundary fallback={fallbackView}>
+          <GoogleMapAuthenticatedCanvas
+            stations={stations}
+            userLocation={userLocation}
+            selectedStationId={selectedStationId}
+            activeInfoStationId={activeInfoStationId}
+            onMarkerClick={handleMarkerClick}
+            onCloseInfo={handleCloseInfo}
+            onSelectStation={onSelectStation}
+            onOpenBooking={onOpenBooking}
+            fallbackView={fallbackView}
+          />
+        </LocalMapErrorBoundary>
+      )}
     </div>
   );
 };
